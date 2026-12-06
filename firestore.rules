@@ -1,0 +1,165 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net — default deny everything not explicitly permitted
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isEmailVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isBootstrapAdmin() {
+      return isEmailVerified() &&
+        request.auth.token.email is string &&
+        request.auth.token.email.lower() == 'aloahkay@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrapAdmin() || (
+        isEmailVerified() &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    // --- Validation Blueprints ---
+    function isValidAnswersMap(answers) {
+      return answers is map &&
+        answers.size() <= 100 &&
+        answers.keys().hasOnly([
+          '1', '2', '3', '4', '5', '6', '7', '8', '9', '10',
+          '11', '12', '13', '14', '15', '16', '17', '18', '19', '20',
+          '21', '22', '23', '24', '25', '26', '27', '28', '29', '30',
+          '31', '32', '33', '34', '35', '36', '37', '38', '39', '40',
+          '41', '42', '43', '44', '45', '46', '47', '48', '49', '50',
+          '51', '52', '53', '54', '55', '56', '57', '58', '59', '60',
+          '61', '62', '63', '64', '65', '66', '67', '68', '69', '70',
+          '71', '72', '73', '74', '75', '76', '77', '78', '79', '80',
+          '81', '82', '83', '84', '85', '86', '87', '88', '89', '90',
+          '91', '92', '93', '94', '95', '96', '97', '98', '99', '100'
+        ]) &&
+        answers.values().hasOnly(['A', 'B', 'C', 'D']);
+    }
+
+    function isValidExamSubmission(data) {
+      return data.keys().hasAll([
+          'studentName',
+          'studentId',
+          'examTitle',
+          'score',
+          'totalQuestions',
+          'percentage',
+          'answeredCount',
+          'durationSeconds',
+          'answers',
+          'status',
+          'submittedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'studentName',
+          'studentId',
+          'examTitle',
+          'score',
+          'totalQuestions',
+          'percentage',
+          'answeredCount',
+          'durationSeconds',
+          'answers',
+          'status',
+          'submittedAt'
+        ]) &&
+        data.studentName is string &&
+        data.studentName.size() >= 2 &&
+        data.studentName.size() <= 120 &&
+        data.studentId is string &&
+        data.studentId.size() >= 1 &&
+        data.studentId.size() <= 60 &&
+        data.studentId.matches('^[a-zA-Z0-9ء-ي٠-٩ _\\-./]+$') &&
+        data.examTitle is string &&
+        data.examTitle.size() >= 1 &&
+        data.examTitle.size() <= 120 &&
+        data.score is int &&
+        data.score >= 0 &&
+        data.score <= 100 &&
+        data.totalQuestions is int &&
+        data.totalQuestions == 100 &&
+        data.percentage is int &&
+        data.percentage >= 0 &&
+        data.percentage <= 100 &&
+        data.answeredCount is int &&
+        data.answeredCount >= 0 &&
+        data.answeredCount <= 100 &&
+        data.score <= data.answeredCount &&
+        data.durationSeconds is int &&
+        data.durationSeconds >= 0 &&
+        data.durationSeconds <= 14400 &&
+        isValidAnswersMap(data.answers) &&
+        data.status is string &&
+        data.status == 'completed' &&
+        data.submittedAt == request.time;
+    }
+
+    function isValidAdminUser(data) {
+      return data.keys().hasAll(['email', 'displayName', 'role', 'createdAt']) &&
+        data.keys().hasOnly(['email', 'displayName', 'role', 'createdAt']) &&
+        data.email is string &&
+        data.email.size() >= 5 &&
+        data.email.size() <= 160 &&
+        data.email.matches('^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$') &&
+        data.displayName is string &&
+        data.displayName.size() >= 1 &&
+        data.displayName.size() <= 120 &&
+        data.role is string &&
+        data.role == 'admin' &&
+        data.createdAt is timestamp;
+    }
+
+    // --- Collections ---
+
+    // Exam Submissions:
+    // Students identify with Name + Student ID card without mandatory account login.
+    // Create is strictly schema-validated and immutable; read/list/delete are restricted to verified admins.
+    match /examSubmissions/{submissionId} {
+      allow create: if isValidId(submissionId) && isValidExamSubmission(incoming());
+      allow get: if isValidId(submissionId) && isAdmin();
+      allow list: if isAdmin();
+      allow update: if false;
+      allow delete: if isValidId(submissionId) && isAdmin();
+    }
+
+    // Authorized Administrators Registry
+    match /admins/{adminId} {
+      allow get: if isValidId(adminId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(adminId) &&
+        isAdmin() &&
+        isValidAdminUser(incoming()) &&
+        incoming().createdAt == request.time;
+      allow update: if isValidId(adminId) &&
+        isAdmin() &&
+        isValidAdminUser(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email']);
+      allow delete: if isValidId(adminId) && isAdmin();
+    }
+  }
+}

@@ -1,0 +1,117 @@
+{
+  "entities": {
+    "ExamSubmission": {
+      "title": "ExamSubmission",
+      "description": "A completed 100-question objective multiple-choice examination submission for a student at Almaruf Organization for Islamic and Human Development.",
+      "type": "object",
+      "properties": {
+        "studentName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120,
+          "description": "Full name provided by the student before starting the exam."
+        },
+        "studentId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "pattern": "^[a-zA-Z0-9ء-ي٠-٩ _\\-./]+$",
+          "description": "Student ID number / ID card identifier provided before starting the exam."
+        },
+        "examTitle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Title of the examination taken."
+        },
+        "score": {
+          "type": "number",
+          "description": "Total number of correct objective answers (0 to 100)."
+        },
+        "totalQuestions": {
+          "type": "number",
+          "description": "Total number of objective questions in the examination (100)."
+        },
+        "percentage": {
+          "type": "number",
+          "description": "Calculated score percentage rounded to nearest integer (0 to 100)."
+        },
+        "answeredCount": {
+          "type": "number",
+          "description": "Number of questions answered by the student (0 to 100)."
+        },
+        "durationSeconds": {
+          "type": "number",
+          "description": "Elapsed time in seconds taken by the student to complete the exam (0 to 14400)."
+        },
+        "answers": {
+          "type": "object",
+          "description": "Map of question numbers ('1' through '100') to selected option letters ('A', 'B', 'C', or 'D')."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["completed"],
+          "description": "Terminal status of the submission."
+        },
+        "submittedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the exam was submitted."
+        }
+      },
+      "required": [
+        "studentName",
+        "studentId",
+        "examTitle",
+        "score",
+        "totalQuestions",
+        "percentage",
+        "answeredCount",
+        "durationSeconds",
+        "answers",
+        "status",
+        "submittedAt"
+      ]
+    },
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Authorized exam administrator / examiner record.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 160,
+          "description": "Verified email address of the administrator."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Display name of the administrator."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin"],
+          "description": "Fixed administrative role."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the admin record was created."
+        }
+      },
+      "required": ["email", "displayName", "role", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/examSubmissions/{submissionId}": {
+      "schema": { "$ref": "#/entities/ExamSubmission" },
+      "description": "Stores every student's completed 100-question objective exam result. Students may create submissions with strict schema validation; only verified organization admins may read, list, or delete submissions."
+    },
+    "/admins/{adminId}": {
+      "schema": { "$ref": "#/entities/AdminUser" },
+      "description": "Registry of authorized administrators permitted to access student exam results."
+    }
+  }
+}

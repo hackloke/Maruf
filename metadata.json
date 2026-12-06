@@ -1,0 +1,6 @@
+{
+  "name": "Almaruf Exam Platform",
+  "description": "Official objective examination and student results portal for Almaruf Organization for Islamic and Human Development.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
