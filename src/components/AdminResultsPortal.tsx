@@ -1,10 +1,4 @@
-import React, {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { onAuthStateChanged, User } from 'firebase/auth';
 import {
   AlertCircle,
@@ -16,13 +10,8 @@ import {
   Download,
   ExternalLink,
   Eye,
-  FileSpreadsheet,
-  Link2,
   Loader2,
   LogOut,
-  Pause,
-  Play,
-  Plus,
   Printer,
   RefreshCw,
   Search,
@@ -37,29 +26,15 @@ import {
   EXAM_SECTIONS,
   getQuestionsByIds,
 } from '../data/examQuestions';
-import {
-  auth,
-  clearSheetsAccessToken,
-  getSheetsAccessToken,
-  signInAdminWithGoogle,
-  signOutAdmin,
-} from '../lib/firebase';
+import { auth, signInAdminWithGoogle, signOutAdmin } from '../lib/firebase';
 import {
   deleteSubmission,
   ExamSubmissionRecord,
   exportSubmissionsToCsv,
   fetchAllSubmissions,
   formatDuration,
-  loadGoogleSheetConfig,
-  saveGoogleSheetConfig,
   subscribeToSubmissions,
 } from '../services/examService';
-import {
-  collateNewSubmissionsToSheet,
-  createResultsSpreadsheet,
-  GoogleSheetConfig,
-  inspectExistingSpreadsheet,
-} from '../services/googleSheetsService';
 import { UiLang } from './TopBar';
 
 interface AdminResultsPortalProps {
@@ -68,11 +43,6 @@ interface AdminResultsPortalProps {
 
 type StatusFilter = 'all' | 'passed' | 'failed';
 type SortOption = 'newest' | 'highest' | 'lowest' | 'name';
-
-type SheetConfirmAction =
-  | { type: 'create_sheet' }
-  | { type: 'sync_now' }
-  | { type: 'enable_auto_collate' };
 
 function GoogleLogoMark() {
   return (
@@ -162,17 +132,6 @@ function getAuthErrorDetails(
   };
 }
 
-function isSheetsAuthExpiredError(message: string): boolean {
-  const lower = message.toLowerCase();
-  return (
-    lower.includes('401') ||
-    lower.includes('unauthenticated') ||
-    lower.includes('invalid credentials') ||
-    lower.includes('request had invalid authentication credentials') ||
-    lower.includes('insufficient authentication scopes')
-  );
-}
-
 export const AdminResultsPortal: React.FC<AdminResultsPortalProps> = ({
   lang,
 }) => {
@@ -185,9 +144,6 @@ export const AdminResultsPortal: React.FC<AdminResultsPortalProps> = ({
 
   const [authReady, setAuthReady] = useState(false);
   const [user, setUser] = useState<User | null>(null);
-  const [accessToken, setAccessToken] = useState<string | null>(() =>
-    getSheetsAccessToken(),
-  );
   const [authLoading, setAuthLoading] = useState(false);
   const [authError, setAuthError] = useState<{
     message: string;
@@ -198,23 +154,6 @@ export const AdminResultsPortal: React.FC<AdminResultsPortalProps> = ({
   const [loadingRecords, setLoadingRecords] = useState(false);
   const [permissionDenied, setPermissionDenied] = useState(false);
   const [fetchError, setFetchError] = useState<string | null>(null);
-
-  // Google Sheets state
-  const [sheetConfig, setSheetConfig] = useState<GoogleSheetConfig | null>(null);
-  const [loadingSheetConfig, setLoadingSheetConfig] = useState(false);
-  const [showLinkInput, setShowLinkInput] = useState(false);
-  const [sheetUrlInput, setSheetUrlInput] = useState('');
-  const [sheetBusy, setSheetBusy] = useState(false);
-  const [sheetError, setSheetError] = useState<string | null>(null);
-  const [sheetStatusMsg, setSheetStatusMsg] = useState<string | null>(null);
-  const [lastSyncedAt, setLastSyncedAt] = useState<Date | null>(null);
-  const [totalInSheet, setTotalInSheet] = useState<number | null>(null);
-  const [autoCollateEnabled, setAutoCollateEnabled] = useState(false);
-  const [pendingSheetAction, setPendingSheetAction] =
-    useState<SheetConfirmAction | null>(null);
-
-  const isSyncingRef = useRef(false);
-  const lastCollatedFingerprintRef = useRef<string>('');
 
   // Table filter & modal state
   const [searchQuery, setSearchQuery] = useState('');
@@ -236,20 +175,12 @@ export const AdminResultsPortal: React.FC<AdminResultsPortalProps> = ({
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
       setUser(currentUser);
-      if (!currentUser) {
-        setAccessToken(null);
-        setAutoCollateEnabled(false);
-        setSheetConfig(null);
-        lastCollatedFingerprintRef.current = '';
-      } else {
-        setAccessToken(getSheetsAccessToken());
-      }
       setAuthReady(true);
     });
     return unsubscribe;
   }, []);
 
-  // Live Firestore listener for incoming student submissions (Admin only)
+  // Live Firestore listener for all incoming student submissions (collated in real time on the Admin Portal)
   useEffect(() => {
     if (!authReady || !user) {
       setRecords([]);
@@ -289,26 +220,6 @@ export const AdminResultsPortal: React.FC<AdminResultsPortalProps> = ({
     return unsubscribe;
   }, [authReady, user, isAr]);
 
-  // Load saved Google Sheet config once admin permissions are confirmed
-  useEffect(() => {
-    if (!authReady || !user || permissionDenied) return;
-    let active = true;
-    setLoadingSheetConfig(true);
-    void loadGoogleSheetConfig()
-      .then((cfg) => {
-        if (active) setSheetConfig(cfg);
-      })
-      .catch(() => {
-        // Ignore if admin has not configured a sheet yet or permissions are still settling
-      })
-      .finally(() => {
-        if (active) setLoadingSheetConfig(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [authReady, user, permissionDenied]);
-
   const handleManualRefresh = useCallback(async () => {
     if (!auth.currentUser) return;
     setLoadingRecords(true);
@@ -339,10 +250,8 @@ export const AdminResultsPortal: React.FC<AdminResultsPortalProps> = ({
   const handleSignIn = async () => {
     setAuthLoading(true);
     setAuthError(null);
-    setSheetError(null);
     try {
-      const { accessToken: freshToken } = await signInAdminWithGoogle();
-      setAccessToken(freshToken);
+      await signInAdminWithGoogle();
     } catch (error) {
       setAuthError(getAuthErrorDetails(error, isAr));
     } finally {
@@ -350,31 +259,7 @@ export const AdminResultsPortal: React.FC<AdminResultsPortalProps> = ({
     }
   };
 
-  const handleReconnectSheets = async () => {
-    setSheetBusy(true);
-    setSheetError(null);
-    try {
-      const { accessToken: freshToken } = await signInAdminWithGoogle();
-      setAccessToken(freshToken);
-      if (!freshToken) {
-        setSheetError(
-          isAr
-            ? 'لم يتم منح صلاحية Google Sheets. يرجى الموافقة على صلاحية الجداول في نافذة Google.'
-            : 'Google Sheets permission was not granted. Please approve spreadsheet access in the Google prompt.',
-        );
-      }
-    } catch (error) {
-      const details = getAuthErrorDetails(error, isAr);
-      setSheetError(details.message);
-    } finally {
-      setSheetBusy(false);
-    }
-  };
-
   const handleSignOut = async () => {
-    setAutoCollateEnabled(false);
-    lastCollatedFingerprintRef.current = '';
-    setAccessToken(null);
     await signOutAdmin();
   };
 
@@ -387,196 +272,6 @@ export const AdminResultsPortal: React.FC<AdminResultsPortalProps> = ({
       // Clipboard API may be restricted in some preview iframes
     }
   };
-
-  const handleLinkExistingSheet = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!accessToken) {
-      setSheetError(
-        isAr
-          ? 'يرجى ربط حساب Google Sheets أولاً.'
-          : 'Please reconnect Google Sheets access first.',
-      );
-      return;
-    }
-    if (!sheetUrlInput.trim()) return;
-
-    setSheetBusy(true);
-    setSheetError(null);
-    setSheetStatusMsg(null);
-    try {
-      const inspected = await inspectExistingSpreadsheet(
-        accessToken,
-        sheetUrlInput,
-      );
-      await saveGoogleSheetConfig(inspected);
-      setSheetConfig(inspected);
-      setSheetUrlInput('');
-      setShowLinkInput(false);
-      setAutoCollateEnabled(false);
-      lastCollatedFingerprintRef.current = '';
-      setSheetStatusMsg(
-        isAr
-          ? `تم ربط الجدول "${inspected.spreadsheetTitle}" بنجاح. اضغط على "مزامنة الآن" أو فعّل التجميع التلقائي.`
-          : `Linked spreadsheet "${inspected.spreadsheetTitle}". Click Sync Now or enable Live Auto-Collate.`,
-      );
-    } catch (error) {
-      const msg = error instanceof Error ? error.message : String(error);
-      if (isSheetsAuthExpiredError(msg)) {
-        clearSheetsAccessToken();
-        setAccessToken(null);
-        setAutoCollateEnabled(false);
-      }
-      setSheetError(msg);
-    } finally {
-      setSheetBusy(false);
-    }
-  };
-
-  const runCollation = useCallback(
-    async (
-      token: string,
-      cfg: GoogleSheetConfig,
-      currentRecords: ExamSubmissionRecord[],
-      fingerprint: string,
-    ) => {
-      if (isSyncingRef.current) return;
-      isSyncingRef.current = true;
-      setSheetBusy(true);
-      setSheetError(null);
-      try {
-        const result = await collateNewSubmissionsToSheet(
-          token,
-          cfg,
-          currentRecords,
-        );
-        lastCollatedFingerprintRef.current = fingerprint;
-        setLastSyncedAt(new Date());
-        setTotalInSheet(result.totalInSheet);
-        setSheetStatusMsg(
-          result.appendedCount > 0
-            ? isAr
-              ? `تمت إضافة ${result.appendedCount} نتيجة جديدة إلى Google Sheet (الإجمالي في الجدول: ${result.totalInSheet}).`
-              : `Appended ${result.appendedCount} new result${result.appendedCount === 1 ? '' : 's'} to Google Sheet (${result.totalInSheet} total rows).`
-            : isAr
-              ? `جميع النتائج محدثة بالفعل في Google Sheet (${result.totalInSheet} سجل).`
-              : `Google Sheet is already up to date (${result.totalInSheet} total rows).`,
-        );
-      } catch (error) {
-        const msg = error instanceof Error ? error.message : String(error);
-        if (isSheetsAuthExpiredError(msg)) {
-          clearSheetsAccessToken();
-          setAccessToken(null);
-          setAutoCollateEnabled(false);
-          setSheetError(
-            isAr
-              ? 'انتهت جلسة صلاحية Google Sheets. يرجى الضغط على "إعادة ربط Google Sheets" للمتابعة.'
-              : 'Your Google Sheets access session expired. Click "Reconnect Google Sheets" to continue.',
-          );
-        } else {
-          setSheetError(msg);
-        }
-      } finally {
-        isSyncingRef.current = false;
-        setSheetBusy(false);
-      }
-    },
-    [isAr],
-  );
-
-  // Execute confirmed Google Sheets mutation
-  const handleConfirmSheetAction = async () => {
-    const action = pendingSheetAction;
-    if (!action || !accessToken) {
-      setPendingSheetAction(null);
-      return;
-    }
-
-    setPendingSheetAction(null);
-
-    if (action.type === 'create_sheet') {
-      setSheetBusy(true);
-      setSheetError(null);
-      setSheetStatusMsg(null);
-      try {
-        const created = await createResultsSpreadsheet(accessToken);
-        await saveGoogleSheetConfig(created);
-        setSheetConfig(created);
-        setShowLinkInput(false);
-        setAutoCollateEnabled(true);
-        const fp = records.map((r) => r.id).sort().join('|');
-        if (records.length > 0) {
-          await runCollation(accessToken, created, records, fp);
-        } else {
-          setLastSyncedAt(new Date());
-          setTotalInSheet(0);
-          setSheetStatusMsg(
-            isAr
-              ? `تم إنشاء جدول "${created.spreadsheetTitle}" وتفعيل التجميع التلقائي المباشر.`
-              : `Created "${created.spreadsheetTitle}" and enabled live auto-collation.`,
-          );
-        }
-      } catch (error) {
-        const msg = error instanceof Error ? error.message : String(error);
-        if (isSheetsAuthExpiredError(msg)) {
-          clearSheetsAccessToken();
-          setAccessToken(null);
-        }
-        setSheetError(msg);
-      } finally {
-        setSheetBusy(false);
-      }
-      return;
-    }
-
-    if (action.type === 'sync_now' && sheetConfig) {
-      const fp = records.map((r) => r.id).sort().join('|');
-      await runCollation(accessToken, sheetConfig, records, fp);
-      return;
-    }
-
-    if (action.type === 'enable_auto_collate' && sheetConfig) {
-      setAutoCollateEnabled(true);
-      const fp = records.map((r) => r.id).sort().join('|');
-      if (records.length > 0) {
-        await runCollation(accessToken, sheetConfig, records, fp);
-      } else {
-        setSheetStatusMsg(
-          isAr
-            ? 'تم تفعيل التجميع التلقائي: سيتم إرسال كل نتيجة جديدة إلى Google Sheet فور وصولها.'
-            : 'Live auto-collation enabled: each incoming result will be appended to the Google Sheet automatically.',
-        );
-      }
-    }
-  };
-
-  // Automatic collation whenever new student results stream in via onSnapshot
-  const recordsFingerprint = useMemo(
-    () => records.map((r) => r.id).sort().join('|'),
-    [records],
-  );
-
-  useEffect(() => {
-    if (
-      !autoCollateEnabled ||
-      !accessToken ||
-      !sheetConfig ||
-      records.length === 0 ||
-      isSyncingRef.current
-    ) {
-      return;
-    }
-    if (recordsFingerprint === lastCollatedFingerprintRef.current) {
-      return;
-    }
-    void runCollation(accessToken, sheetConfig, records, recordsFingerprint);
-  }, [
-    autoCollateEnabled,
-    accessToken,
-    sheetConfig,
-    records,
-    recordsFingerprint,
-    runCollation,
-  ]);
 
   const handleConfirmDelete = async () => {
     if (!deleteTarget) return;
@@ -675,7 +370,9 @@ export const AdminResultsPortal: React.FC<AdminResultsPortalProps> = ({
       <main className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-20 flex flex-col items-center justify-center text-slate-500">
         <Loader2 className="w-6 h-6 animate-spin mb-3 text-[#047857]" />
         <p className="text-sm">
-          {isAr ? 'جاري التحقق من جلسة الإدارة...' : 'Checking administrator session...'}
+          {isAr
+            ? 'جاري التحقق من جلسة الإدارة...'
+            : 'Checking administrator session...'}
         </p>
       </main>
     );
@@ -693,18 +390,20 @@ export const AdminResultsPortal: React.FC<AdminResultsPortalProps> = ({
           </p>
           <h1 className="font-display text-2xl sm:text-3xl font-bold text-slate-900 mb-3">
             {isAr
-              ? 'بوابة الإدارة المستقلة وتجميع النتائج'
-              : 'Standalone Examiner Portal & Google Sheets Collation'}
+              ? 'بوابة الإدارة المستقلة وسجل النتائج'
+              : 'Standalone Examiner Results Portal'}
           </h1>
           <p className="text-sm sm:text-base text-slate-600 leading-relaxed mb-6">
             {isAr
-              ? 'هذه البوابة منفصلة تماماً عن صفحة اختبار الطلاب. سجّل الدخول بحساب Google المعتمد للإدارة لمشاهدة جميع نتائج الطلاب فور وصولها وتجميعها تلقائياً في جدول Google Sheet واحد.'
-              : 'This portal is detached from the student examination page. Sign in with your authorized administrator Google account to monitor live submissions and collate all student results into a single Google Sheet as they arrive.'}
+              ? 'هذه البوابة منفصلة تماماً عن صفحة اختبار الطلاب. تُجمع نتائج جميع الطلاب تلقائياً وفوراً داخل هذه اللوحة بمجرد انتهاء كل طالب أو انتهاء وقته. سجّل الدخول بحساب Google المعتمد للإدارة لمشاهدة النتائج ومراجعتها وتصديرها.'
+              : 'This portal is detached from the student examination page. All student exam submissions are collated here automatically in real time as each participant finishes or times out. Sign in with your authorized administrator Google account to view, inspect, and export all results.'}
           </p>
 
           <div className="bg-slate-50 border border-slate-200 rounded-lg p-4 mb-6">
             <p className="text-xs font-semibold text-slate-700 mb-1.5">
-              {isAr ? 'الرابط المباشر لبوابة الإدارة:' : 'Direct Admin Portal Link:'}
+              {isAr
+                ? 'الرابط المباشر لبوابة الإدارة:'
+                : 'Direct Admin Portal Link:'}
             </p>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <code
@@ -795,12 +494,6 @@ export const AdminResultsPortal: React.FC<AdminResultsPortalProps> = ({
               {isAr ? 'تسجيل الدخول باستخدام Google' : 'Sign in with Google'}
             </span>
           </button>
-
-          <p className="mt-4 text-xs text-slate-500">
-            {isAr
-              ? 'يطلب تسجيل الدخول صلاحية قراءة وكتابة جداول Google Sheets فقط لإنشاء وتحديث جدول النتائج الرسمي.'
-              : 'Sign-in requests Google Sheets access solely to create and update your official exam results spreadsheet.'}
-          </p>
         </div>
       </main>
     );
@@ -854,7 +547,7 @@ export const AdminResultsPortal: React.FC<AdminResultsPortalProps> = ({
           <h1 className="font-display text-2xl sm:text-3xl font-bold text-slate-900">
             {isAr
               ? 'سجل نتائج اختبار تصميم المواقع الإلكترونية'
-              : 'Website Design Examination — Student Results'}
+              : 'Website Design Examination — Collated Results'}
           </h1>
           <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-slate-500">
             <span>
@@ -866,8 +559,8 @@ export const AdminResultsPortal: React.FC<AdminResultsPortalProps> = ({
             <span aria-hidden="true">·</span>
             <span>
               {isAr
-                ? `${EXAM_METADATA.totalQuestions} سؤالاً عشوائياً لكل طالب (بنك ${EXAM_METADATA.questionPoolSize} سؤال) · ${EXAM_METADATA.durationMinutes} دقيقة`
-                : `${EXAM_METADATA.totalQuestions} Shuffled MCQs per Student (${EXAM_METADATA.questionPoolSize}-Question Pool) · ${EXAM_METADATA.durationMinutes} Min`}
+                ? `${EXAM_METADATA.totalQuestions} سؤالاً عشوائياً لكل طالب (بنك ${EXAM_METADATA.questionPoolSize} سؤال) · ${EXAM_METADATA.durationMinutes} دقيقة · تحديث تلقائي مباشر`
+                : `${EXAM_METADATA.totalQuestions} Shuffled MCQs per Student (${EXAM_METADATA.questionPoolSize}-Question Pool) · ${EXAM_METADATA.durationMinutes} Min · Live Collated`}
             </span>
           </div>
         </div>
@@ -945,253 +638,6 @@ export const AdminResultsPortal: React.FC<AdminResultsPortalProps> = ({
           </button>
         </div>
       </div>
-
-      {/* Google Sheets Live Collation Panel */}
-      <section className="no-print bg-white border border-slate-200 rounded-xl p-6 mb-8">
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div className="flex items-start gap-3.5">
-            <div className="w-10 h-10 rounded-lg bg-emerald-50 border border-emerald-200 text-[#047857] flex items-center justify-center shrink-0">
-              <FileSpreadsheet className="w-5 h-5" aria-hidden="true" />
-            </div>
-            <div>
-              <h2 className="font-display text-base sm:text-lg font-bold text-slate-900">
-                {isAr
-                  ? 'تجميع النتائج تلقائياً في Google Sheets'
-                  : 'Google Sheets Live Results Collation'}
-              </h2>
-              <p className="text-xs sm:text-sm text-slate-600 mt-0.5 leading-relaxed max-w-2xl">
-                {isAr
-                  ? 'اربط جدول Google Sheet واحد لتجميع نتائج جميع الطلاب فور تسليمهم دون تكرار (يتم التحقق تلقائياً برقم التسليم).'
-                  : 'Connect a single Google Sheet to collate every student submission as it arrives without duplicates (automatically deduplicated by Submission ID).'}
-              </p>
-            </div>
-          </div>
-
-          {!accessToken ? (
-            <button
-              type="button"
-              disabled={sheetBusy}
-              onClick={handleReconnectSheets}
-              className="inline-flex items-center gap-2.5 px-4 py-2 rounded-md bg-white border border-[#747775] text-[#1F1F1F] text-sm font-medium hover:bg-slate-50 disabled:opacity-60 transition-colors whitespace-nowrap cursor-pointer"
-            >
-              {sheetBusy ? (
-                <Loader2 className="w-4 h-4 animate-spin text-slate-600" />
-              ) : (
-                <GoogleLogoMark />
-              )}
-              <span>
-                {isAr
-                  ? 'تفعيل صلاحية Google Sheets'
-                  : 'Reconnect Google Sheets'}
-              </span>
-            </button>
-          ) : sheetConfig ? (
-            <div className="flex flex-wrap items-center gap-2">
-              <a
-                href={sheetConfig.spreadsheetUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-300 bg-white text-slate-800 text-xs sm:text-sm font-medium hover:bg-slate-50 transition-colors whitespace-nowrap"
-              >
-                <ExternalLink className="w-4 h-4 text-[#047857]" />
-                <span>{isAr ? 'فتح Google Sheet' : 'Open Google Sheet'}</span>
-              </a>
-
-              <button
-                type="button"
-                disabled={sheetBusy || records.length === 0}
-                onClick={() => setPendingSheetAction({ type: 'sync_now' })}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-300 bg-white text-slate-800 text-xs sm:text-sm font-medium hover:bg-slate-50 disabled:opacity-50 transition-colors whitespace-nowrap"
-              >
-                {sheetBusy ? (
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                ) : (
-                  <RefreshCw className="w-4 h-4" />
-                )}
-                <span>{isAr ? 'مزامنة الآن' : 'Sync Now'}</span>
-              </button>
-
-              {autoCollateEnabled ? (
-                <button
-                  type="button"
-                  onClick={() => setAutoCollateEnabled(false)}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#047857] text-white text-xs sm:text-sm font-semibold hover:bg-[#065F46] transition-colors whitespace-nowrap"
-                >
-                  <Pause className="w-4 h-4" />
-                  <span>
-                    {isAr
-                      ? 'التجميع المباشر مفعّل (إيقاف)'
-                      : 'Live Auto-Collate On (Pause)'}
-                  </span>
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  disabled={sheetBusy}
-                  onClick={() =>
-                    setPendingSheetAction({ type: 'enable_auto_collate' })
-                  }
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#047857] text-white text-xs sm:text-sm font-semibold hover:bg-[#065F46] disabled:opacity-50 transition-colors whitespace-nowrap"
-                >
-                  <Play className="w-4 h-4" />
-                  <span>
-                    {isAr
-                      ? 'تفعيل التجميع المباشر'
-                      : 'Enable Live Auto-Collate'}
-                  </span>
-                </button>
-              )}
-            </div>
-          ) : (
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                disabled={sheetBusy || loadingSheetConfig}
-                onClick={() => setPendingSheetAction({ type: 'create_sheet' })}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#047857] text-white text-xs sm:text-sm font-semibold hover:bg-[#065F46] disabled:opacity-50 transition-colors whitespace-nowrap"
-              >
-                {sheetBusy ? (
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                ) : (
-                  <Plus className="w-4 h-4" />
-                )}
-                <span>
-                  {isAr ? 'إنشاء Google Sheet جديد' : 'Create New Google Sheet'}
-                </span>
-              </button>
-              <button
-                type="button"
-                disabled={sheetBusy}
-                onClick={() => setShowLinkInput((prev) => !prev)}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-300 bg-white text-slate-800 text-xs sm:text-sm font-medium hover:bg-slate-50 transition-colors whitespace-nowrap"
-              >
-                <Link2 className="w-4 h-4" />
-                <span>
-                  {isAr ? 'ربط جدول موجود' : 'Link Existing Sheet'}
-                </span>
-              </button>
-            </div>
-          )}
-        </div>
-
-        {/* Connected Sheet Metadata Strip */}
-        {sheetConfig && (
-          <div className="mt-4 pt-4 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-600">
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-              <span>
-                {isAr ? 'الجدول المرتبط:' : 'Connected Sheet:'}{' '}
-                <strong className="font-semibold text-slate-900">
-                  {sheetConfig.spreadsheetTitle}
-                </strong>
-              </span>
-              <span>
-                {isAr ? 'ورقة العمل:' : 'Tab:'}{' '}
-                <strong className="font-mono-tabular font-medium text-slate-800">
-                  {sheetConfig.sheetTitle}
-                </strong>
-              </span>
-              {totalInSheet !== null && (
-                <span>
-                  {isAr ? 'الصفوف المسجلة:' : 'Rows in Sheet:'}{' '}
-                  <strong className="font-mono-tabular font-semibold text-[#047857]">
-                    {totalInSheet}
-                  </strong>
-                </span>
-              )}
-              {lastSyncedAt && (
-                <span className="font-mono-tabular text-slate-500">
-                  {isAr ? 'آخر مزامنة:' : 'Last synced:'}{' '}
-                  {lastSyncedAt.toLocaleTimeString(isAr ? 'ar-EG' : 'en-GB', {
-                    hour: '2-digit',
-                    minute: '2-digit',
-                    second: '2-digit',
-                  })}
-                </span>
-              )}
-            </div>
-
-            {accessToken && (
-              <div className="flex items-center gap-3">
-                <button
-                  type="button"
-                  onClick={() => setShowLinkInput((prev) => !prev)}
-                  className="text-xs font-medium text-slate-600 hover:text-slate-900 underline underline-offset-2"
-                >
-                  {isAr ? 'تغيير الجدول' : 'Switch Sheet'}
-                </button>
-                <button
-                  type="button"
-                  disabled={sheetBusy}
-                  onClick={() =>
-                    setPendingSheetAction({ type: 'create_sheet' })
-                  }
-                  className="text-xs font-medium text-[#047857] hover:text-[#065F46] underline underline-offset-2"
-                >
-                  {isAr ? 'إنشاء جدول جديد' : 'Create New Sheet'}
-                </button>
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* Reconnect notice when signed in via persisted Firebase session */}
-        {!accessToken && sheetConfig && (
-          <p className="mt-3 text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3.5 py-2.5">
-            {isAr
-              ? 'لأسباب أمنية لا يتم تخزين رمز Google Sheets بعد إعادة تحميل الصفحة. اضغط على "تفعيل صلاحية Google Sheets" أعلاه لاستئناف المزامنة التلقائية.'
-              : 'For security, Google Sheets OAuth tokens are kept in memory only and cleared on page reload. Click "Reconnect Google Sheets" above to resume live collation.'}
-          </p>
-        )}
-
-        {/* Link Existing Sheet Form */}
-        {showLinkInput && accessToken && (
-          <form
-            onSubmit={handleLinkExistingSheet}
-            className="mt-4 pt-4 border-t border-slate-100 flex flex-wrap items-center gap-2.5"
-          >
-            <input
-              type="text"
-              dir="ltr"
-              value={sheetUrlInput}
-              onChange={(e) => setSheetUrlInput(e.target.value)}
-              placeholder="https://docs.google.com/spreadsheets/d/..."
-              className="flex-1 min-w-[260px] px-3.5 py-2 rounded-lg border border-slate-300 text-xs sm:text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#047857]/20 focus:border-[#047857]"
-            />
-            <button
-              type="submit"
-              disabled={sheetBusy || !sheetUrlInput.trim()}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-slate-900 text-white text-xs sm:text-sm font-semibold hover:bg-slate-800 disabled:opacity-50 transition-colors whitespace-nowrap"
-            >
-              {sheetBusy && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-              <span>{isAr ? 'حفظ الرابط' : 'Connect Sheet'}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowLinkInput(false)}
-              className="px-3 py-2 rounded-lg text-xs sm:text-sm text-slate-600 hover:bg-slate-100"
-            >
-              {isAr ? 'إلغاء' : 'Cancel'}
-            </button>
-          </form>
-        )}
-
-        {sheetStatusMsg && !sheetError && (
-          <p className="mt-3 text-xs text-[#065F46] bg-emerald-50 border border-emerald-200 rounded-lg px-3.5 py-2.5 flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4 shrink-0 text-[#047857]" />
-            <span>{sheetStatusMsg}</span>
-          </p>
-        )}
-
-        {sheetError && (
-          <div
-            role="alert"
-            className="mt-3 text-xs text-red-800 bg-red-50 border border-red-200 rounded-lg px-3.5 py-2.5 flex items-start gap-2"
-          >
-            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-red-700" />
-            <span>{sheetError}</span>
-          </div>
-        )}
-      </section>
 
       {/* 4-Column Full-Width KPI Strip */}
       <section className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
@@ -1493,69 +939,6 @@ export const AdminResultsPortal: React.FC<AdminResultsPortalProps> = ({
           </div>
         )}
       </section>
-
-      {/* Mandatory Confirmation Modal before writing/mutating Google Sheets */}
-      {pendingSheetAction && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="sheet-confirm-title"
-          className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[2px] flex items-center justify-center p-4"
-        >
-          <div className="w-full max-w-lg bg-white border border-slate-200 rounded-xl p-6 shadow-xl">
-            <h2
-              id="sheet-confirm-title"
-              className="font-display text-lg font-bold text-slate-900 mb-2"
-            >
-              {pendingSheetAction.type === 'create_sheet'
-                ? isAr
-                  ? 'تأكيد إنشاء جدول Google Sheet جديد'
-                  : 'Confirm Creating New Google Sheet'
-                : pendingSheetAction.type === 'enable_auto_collate'
-                  ? isAr
-                    ? 'تأكيد تفعيل التجميع التلقائي إلى Google Sheets'
-                    : 'Confirm Live Auto-Collation to Google Sheets'
-                  : isAr
-                    ? 'تأكيد مزامنة النتائج إلى Google Sheets'
-                    : 'Confirm Syncing Results to Google Sheets'}
-            </h2>
-
-            <p className="text-sm text-slate-600 leading-relaxed mb-4">
-              {pendingSheetAction.type === 'create_sheet'
-                ? isAr
-                  ? `سيتم إنشاء جدول بيانات جديد في حساب Google الخاص بك (${user.email ?? ''}) بعنوان "Almaruf Organization — Website Design Exam Results" وتفعيل التجميع التلقائي${records.length > 0 ? ` مع إضافة ${records.length} نتيجة حالية` : ''}.`
-                  : `This will create a new spreadsheet in your Google account (${user.email ?? ''}) titled "Almaruf Organization — Website Design Exam Results", write the header columns, and enable live collation${records.length > 0 ? ` with ${records.length} existing submission(s)` : ''}.`
-                : pendingSheetAction.type === 'enable_auto_collate' &&
-                    sheetConfig
-                  ? isAr
-                    ? `سيتم إرسال جميع النتائج الحالية (${records.length}) وأي نتائج طلابية جديدة فور وصولها إلى الجدول "${sheetConfig.spreadsheetTitle}" في ورقة "${sheetConfig.sheetTitle}" طالما كانت هذه الصفحة مفتوحة.`
-                    : `Existing results (${records.length}) and every newly arriving student submission will be automatically appended to "${sheetConfig.spreadsheetTitle}" (tab: "${sheetConfig.sheetTitle}") while this Admin Portal tab stays open. Existing Submission IDs are never duplicated.`
-                  : sheetConfig
-                    ? isAr
-                      ? `سيتم فحص ومزامنة حتى ${records.length} سجل نتائج إلى الجدول "${sheetConfig.spreadsheetTitle}" (ورقة "${sheetConfig.sheetTitle}"). لن يتم تكرار أي سجل مضاف مسبقاً.`
-                      : `Up to ${records.length} submission record(s) will be checked and any missing rows appended to "${sheetConfig.spreadsheetTitle}" (tab: "${sheetConfig.sheetTitle}"). Already-synced rows are automatically skipped.`
-                    : ''}
-            </p>
-
-            <div className="flex items-center justify-end gap-3 pt-2">
-              <button
-                type="button"
-                onClick={() => setPendingSheetAction(null)}
-                className="px-4 py-2 rounded-lg border border-slate-300 bg-white text-slate-800 text-sm font-medium hover:bg-slate-50"
-              >
-                {isAr ? 'إلغاء' : 'Cancel'}
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleConfirmSheetAction()}
-                className="px-4 py-2 rounded-lg bg-[#047857] text-white text-sm font-semibold hover:bg-[#065F46]"
-              >
-                {isAr ? 'موافق وتنفيذ' : 'Confirm & Proceed'}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
 
       {/* Inspect Student Answer Sheet Modal (Shows Student's Exact Shuffled 60 Questions) */}
       {inspectRecord && (

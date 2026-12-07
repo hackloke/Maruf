@@ -2,7 +2,6 @@ import {
   collection,
   deleteDoc,
   doc,
-  getDoc,
   getDocs,
   limit,
   onSnapshot,
@@ -20,8 +19,7 @@ import {
   OptionLetter,
   VALIDATION_RULES,
 } from '../data/examQuestions';
-import { auth, db, handleFirestoreError, OperationType } from '../lib/firebase';
-import { GoogleSheetConfig } from './googleSheetsService';
+import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 
 export interface ExamSubmissionRecord {
   id: string;
@@ -253,47 +251,6 @@ export async function deleteSubmission(submissionId: string): Promise<void> {
     await deleteDoc(doc(db, 'examSubmissions', submissionId));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, docPath);
-  }
-}
-
-const SHEET_SETTINGS_DOC_ID = 'googleSheet';
-
-export async function loadGoogleSheetConfig(): Promise<GoogleSheetConfig | null> {
-  const docPath = `settings/${SHEET_SETTINGS_DOC_ID}`;
-  try {
-    const snap = await getDoc(doc(db, 'settings', SHEET_SETTINGS_DOC_ID));
-    if (!snap.exists()) return null;
-    const data = snap.data();
-    return {
-      spreadsheetId: String(data.spreadsheetId ?? ''),
-      spreadsheetTitle: String(data.spreadsheetTitle ?? ''),
-      spreadsheetUrl: String(data.spreadsheetUrl ?? ''),
-      sheetTitle: String(data.sheetTitle ?? ''),
-    };
-  } catch (error) {
-    handleFirestoreError(error, OperationType.GET, docPath);
-  }
-}
-
-export async function saveGoogleSheetConfig(
-  config: GoogleSheetConfig,
-): Promise<void> {
-  const uid = auth.currentUser?.uid;
-  if (!uid) {
-    throw new Error('Admin authentication required to save Google Sheet configuration.');
-  }
-  const docPath = `settings/${SHEET_SETTINGS_DOC_ID}`;
-  try {
-    await setDoc(doc(db, 'settings', SHEET_SETTINGS_DOC_ID), {
-      spreadsheetId: config.spreadsheetId.trim().slice(0, 120),
-      spreadsheetTitle: config.spreadsheetTitle.trim().slice(0, 160),
-      spreadsheetUrl: config.spreadsheetUrl.trim().slice(0, 300),
-      sheetTitle: config.sheetTitle.trim().slice(0, 100),
-      updatedBy: uid,
-      updatedAt: serverTimestamp(),
-    });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, docPath);
   }
 }
 
