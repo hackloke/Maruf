@@ -7,12 +7,15 @@
    - `studentName` MUST be a string with `size() >= 2 && size() <= 120`.
    - `studentId` MUST be a string with `size() >= 1 && size() <= 60` matching `^[a-zA-Z0-9\u0600-\u06FF\s_\-/\.]+$`.
    - `examTitle` MUST be a string with `size() >= 1 && size() <= 120`.
-   - `totalQuestions` MUST equal `100`.
-   - `score` MUST be an integer between `0` and `100`.
+   - `totalQuestions` MUST equal `60`.
+   - `score` MUST be an integer between `0` and `60`.
    - `percentage` MUST be an integer between `0` and `100`.
-   - `answeredCount` MUST be an integer between `0` and `100`.
-   - `durationSeconds` MUST be an integer between `0` and `14400`.
-   - `answers` MUST be a map with `answers.size() <= 100` and keys strictly within `'1'`..`'100'` and values strictly in `['A', 'B', 'C', 'D']`.
+   - `answeredCount` MUST be an integer between `0` and `60`.
+   - `durationSeconds` MUST be an integer between `0` and `3600` (40 minutes assigned = 2400s).
+   - `questionIds` MUST be a list of exactly `60` integers drawn from `1..100`.
+   - `answers` MUST be a map with `answers.size() <= 60` and keys strictly within `'1'`..`'100'` and values strictly in `['A', 'B', 'C', 'D']`.
+   - `autoSubmitted` MUST be a boolean.
+   - Admin settings (`/settings/{settingId}`) for Google Sheets collation are strictly readable/writable by verified admins (`isAdmin()`).
    - `status` MUST equal `'completed'` (terminal state).
    - `submittedAt` MUST equal `request.time` (server timestamp enforcement).
    - Document ID `submissionId` MUST satisfy `isValidId(submissionId)`.

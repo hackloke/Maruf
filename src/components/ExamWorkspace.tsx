@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback, useMemo } from 'react';
+import React, { useEffect, useState, useCallback, useRef } from 'react';
 import {
   AlertCircle,
   Check,
@@ -13,8 +13,7 @@ import {
 } from 'lucide-react';
 import {
   EXAM_METADATA,
-  EXAM_QUESTIONS,
-  EXAM_SECTIONS,
+  ExamQuestion,
   OptionLetter,
 } from '../data/examQuestions';
 import { EXAM_TRANSLATIONS_EN } from '../data/examTranslationsEn';
@@ -25,22 +24,26 @@ interface ExamWorkspaceProps {
   lang: UiLang;
   studentName: string;
   studentId: string;
+  questions: ExamQuestion[];
+  startedAtMs: number;
   answers: Record<number, OptionLetter>;
   onSelectAnswer: (questionId: number, option: OptionLetter) => void;
   onClearAnswer: (questionId: number) => void;
-  onSubmitExam: (durationSeconds: number) => Promise<void>;
+  onSubmitExam: (durationSeconds: number, autoSubmitted: boolean) => Promise<void>;
   isSubmitting: boolean;
   submitError: string | null;
   submitModalOpen: boolean;
   setSubmitModalOpen: (open: boolean) => void;
 }
 
-const TOTAL_DURATION_SECONDS = EXAM_METADATA.durationMinutes * 60;
+const TOTAL_DURATION_SECONDS = EXAM_METADATA.durationMinutes * 60; // 40 min = 2400s
 
 export const ExamWorkspace: React.FC<ExamWorkspaceProps> = ({
   lang,
   studentName,
   studentId,
+  questions,
+  startedAtMs,
   answers,
   onSelectAnswer,
   onClearAnswer,
@@ -53,39 +56,51 @@ export const ExamWorkspace: React.FC<ExamWorkspaceProps> = ({
   const isAr = lang === 'ar';
   const [currentIndex, setCurrentIndex] = useState(0);
   const [flaggedIds, setFlaggedIds] = useState<Set<number>>(new Set());
-  const [elapsedSeconds, setElapsedSeconds] = useState(0);
-  const [autoSubmitted, setAutoSubmitted] = useState(false);
   const [showEnglishQuestion, setShowEnglishQuestion] = useState(false);
 
-  const currentQuestion = EXAM_QUESTIONS[currentIndex];
-  const currentTranslation = EXAM_TRANSLATIONS_EN[currentQuestion.id];
-  const currentSection = useMemo(
-    () =>
-      EXAM_SECTIONS.find((s) => s.id === currentQuestion.sectionId) ??
-      EXAM_SECTIONS[0],
-    [currentQuestion.sectionId],
-  );
-  const selectedOption = answers[currentQuestion.id];
-  const answeredCount = Object.keys(answers).length;
-  const unansweredCount = EXAM_QUESTIONS.length - answeredCount;
-  const remainingSeconds = Math.max(0, TOTAL_DURATION_SECONDS - elapsedSeconds);
-  const isLowTime = remainingSeconds <= 600; // <= 10 min
+  const computeElapsed = useCallback(() => {
+    return Math.max(0, Math.floor((Date.now() - startedAtMs) / 1000));
+  }, [startedAtMs]);
 
-  // Exam timer
+  const [elapsedSeconds, setElapsedSeconds] = useState<number>(computeElapsed);
+  const autoSubmitTriggeredRef = useRef(false);
+
+  const totalCount = questions.length;
+  const safeIndex = Math.min(currentIndex, Math.max(0, totalCount - 1));
+  const currentQuestion = questions[safeIndex];
+  const currentTranslation = currentQuestion
+    ? EXAM_TRANSLATIONS_EN[currentQuestion.id]
+    : undefined;
+
+  const selectedOption = currentQuestion ? answers[currentQuestion.id] : undefined;
+  const answeredCount = questions.reduce(
+    (acc, q) => acc + (answers[q.id] ? 1 : 0),
+    0,
+  );
+  const unansweredCount = totalCount - answeredCount;
+  const remainingSeconds = Math.max(0, TOTAL_DURATION_SECONDS - elapsedSeconds);
+  const isCriticalTime = remainingSeconds <= 60;
+  const isLowTime = remainingSeconds <= 300; // <= 5 min
+
+  // Accurate wall-clock exam timer so refreshes or tab switches never grant extra time
   useEffect(() => {
     const interval = window.setInterval(() => {
-      setElapsedSeconds((prev) => prev + 1);
-    }, 1000);
+      setElapsedSeconds(computeElapsed());
+    }, 500);
     return () => window.clearInterval(interval);
-  }, []);
+  }, [computeElapsed]);
 
-  // Auto-submit when timer expires
+  // Auto-submit & auto-logout immediately when 40 minutes elapse
   useEffect(() => {
-    if (remainingSeconds === 0 && !autoSubmitted && !isSubmitting) {
-      setAutoSubmitted(true);
-      void onSubmitExam(TOTAL_DURATION_SECONDS);
+    if (
+      remainingSeconds === 0 &&
+      !autoSubmitTriggeredRef.current &&
+      !isSubmitting
+    ) {
+      autoSubmitTriggeredRef.current = true;
+      void onSubmitExam(TOTAL_DURATION_SECONDS, true);
     }
-  }, [remainingSeconds, autoSubmitted, isSubmitting, onSubmitExam]);
+  }, [remainingSeconds, isSubmitting, onSubmitExam]);
 
   const toggleFlag = useCallback((questionId: number) => {
     setFlaggedIds((prev) => {
@@ -100,17 +115,18 @@ export const ExamWorkspace: React.FC<ExamWorkspaceProps> = ({
   }, []);
 
   const jumpToNextUnanswered = useCallback(() => {
-    for (let offset = 1; offset <= EXAM_QUESTIONS.length; offset++) {
-      const idx = (currentIndex + offset) % EXAM_QUESTIONS.length;
-      if (!answers[EXAM_QUESTIONS[idx].id]) {
+    for (let offset = 1; offset <= questions.length; offset++) {
+      const idx = (safeIndex + offset) % questions.length;
+      if (!answers[questions[idx].id]) {
         setCurrentIndex(idx);
         return;
       }
     }
-  }, [answers, currentIndex]);
+  }, [answers, questions, safeIndex]);
 
   // Keyboard navigation shortcuts (A/B/C/D and Left/Right arrows)
   useEffect(() => {
+    if (!currentQuestion) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (submitModalOpen || isSubmitting) return;
       if (
@@ -125,7 +141,7 @@ export const ExamWorkspace: React.FC<ExamWorkspaceProps> = ({
         onSelectAnswer(currentQuestion.id, key as OptionLetter);
       } else if (e.key === 'ArrowLeft') {
         if (isAr) {
-          setCurrentIndex((i) => Math.min(EXAM_QUESTIONS.length - 1, i + 1));
+          setCurrentIndex((i) => Math.min(questions.length - 1, i + 1));
         } else {
           setCurrentIndex((i) => Math.max(0, i - 1));
         }
@@ -133,23 +149,56 @@ export const ExamWorkspace: React.FC<ExamWorkspaceProps> = ({
         if (isAr) {
           setCurrentIndex((i) => Math.max(0, i - 1));
         } else {
-          setCurrentIndex((i) => Math.min(EXAM_QUESTIONS.length - 1, i + 1));
+          setCurrentIndex((i) => Math.min(questions.length - 1, i + 1));
         }
       }
     };
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [currentQuestion.id, isAr, isSubmitting, onSelectAnswer, submitModalOpen]);
+  }, [currentQuestion, isAr, isSubmitting, onSelectAnswer, questions.length, submitModalOpen]);
+
+  if (!currentQuestion) {
+    return null;
+  }
 
   const handleConfirmSubmit = async () => {
-    await onSubmitExam(elapsedSeconds);
+    await onSubmitExam(Math.min(elapsedSeconds, TOTAL_DURATION_SECONDS), false);
   };
 
-  const progressPct = Math.round((answeredCount / EXAM_QUESTIONS.length) * 100);
+  const progressPct = Math.round((answeredCount / totalCount) * 100);
+  const displayNumber = safeIndex + 1;
 
   return (
     <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 lg:py-8">
+      {/* Low-Time Warning Banner under 5 Minutes */}
+      {isLowTime && (
+        <div
+          role="alert"
+          className={`mb-5 rounded-xl border px-4 py-3 flex items-center justify-between gap-4 text-sm ${
+            isCriticalTime
+              ? 'bg-red-50 border-red-200 text-red-900'
+              : 'bg-amber-50 border-amber-200 text-amber-900'
+          }`}
+        >
+          <div className="flex items-center gap-2.5">
+            <Clock className="w-4 h-4 shrink-0" aria-hidden="true" />
+            <span className="font-medium">
+              {isCriticalTime
+                ? isAr
+                  ? 'أقل من دقيقة متبقية! سيتم تسليم اختبارك تلقائياً وتسجيل خروجك فور انتهاء الوقت.'
+                  : 'Less than 1 minute remaining! Your exam will auto-submit and log out when the timer hits 00:00.'
+                : isAr
+                  ? 'تنبيه: تبقّى أقل من 5 دقائق على نهاية الاختبار. سيتم التسليم والخروج تلقائياً عند انتهاء الوقت.'
+                  : 'Notice: Under 5 minutes remaining. The exam will auto-submit and log out automatically at 00:00.'}
+            </span>
+          </div>
+          <span className="font-mono-tabular font-bold shrink-0">
+            {formatDuration(remainingSeconds)}
+          </span>
+        </div>
+      )}
+
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-start">
         {/* Primary Question Stage (~67% width) */}
         <section className="lg:col-span-8 bg-white border border-slate-200 rounded-xl p-6 sm:p-8">
@@ -158,14 +207,8 @@ export const ExamWorkspace: React.FC<ExamWorkspaceProps> = ({
             <div className="flex flex-wrap items-center gap-2.5 text-sm text-slate-600">
               <span className="font-mono-tabular font-semibold text-slate-900">
                 {isAr
-                  ? `السؤال ${String(currentQuestion.id).padStart(2, '0')} من ${EXAM_QUESTIONS.length}`
-                  : `Question ${String(currentQuestion.id).padStart(2, '0')} of ${EXAM_QUESTIONS.length}`}
-              </span>
-              <span aria-hidden="true" className="text-slate-300">
-                ·
-              </span>
-              <span className="text-slate-600">
-                {isAr ? currentSection.titleAr : currentSection.titleEn}
+                  ? `السؤال ${String(displayNumber).padStart(2, '0')} من ${totalCount}`
+                  : `Question ${String(displayNumber).padStart(2, '0')} of ${totalCount}`}
               </span>
               <span aria-hidden="true" className="text-slate-300">
                 ·
@@ -220,13 +263,10 @@ export const ExamWorkspace: React.FC<ExamWorkspaceProps> = ({
           </div>
 
           {/* Question Stem — Switches cleanly between Arabic (RTL) and English (LTR) */}
-          <div
-            dir={showEnglishQuestion ? 'ltr' : 'rtl'}
-            className="mb-8"
-          >
+          <div dir={showEnglishQuestion ? 'ltr' : 'rtl'} className="mb-8">
             <h1 className="font-display text-xl sm:text-2xl font-bold text-slate-900 leading-relaxed">
               <span className="font-mono-tabular text-[#047857] me-2">
-                {currentQuestion.id}.
+                {displayNumber}.
               </span>
               {showEnglishQuestion && currentTranslation
                 ? currentTranslation.prompt
@@ -240,8 +280,8 @@ export const ExamWorkspace: React.FC<ExamWorkspaceProps> = ({
             role="radiogroup"
             aria-label={
               showEnglishQuestion
-                ? `Options for question ${currentQuestion.id}`
-                : `خيارات السؤال ${currentQuestion.id}`
+                ? `Options for question ${displayNumber}`
+                : `خيارات السؤال ${displayNumber}`
             }
             className="space-y-3"
           >
@@ -312,7 +352,7 @@ export const ExamWorkspace: React.FC<ExamWorkspaceProps> = ({
             <div className="flex items-center gap-2">
               <button
                 type="button"
-                disabled={currentIndex === 0}
+                disabled={safeIndex === 0}
                 onClick={() => setCurrentIndex((i) => Math.max(0, i - 1))}
                 className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-lg border border-slate-300 bg-white text-slate-800 text-sm font-medium hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed transition-colors whitespace-nowrap"
               >
@@ -336,13 +376,11 @@ export const ExamWorkspace: React.FC<ExamWorkspaceProps> = ({
               )}
             </div>
 
-            {currentIndex < EXAM_QUESTIONS.length - 1 ? (
+            {safeIndex < totalCount - 1 ? (
               <button
                 type="button"
                 onClick={() =>
-                  setCurrentIndex((i) =>
-                    Math.min(EXAM_QUESTIONS.length - 1, i + 1),
-                  )
+                  setCurrentIndex((i) => Math.min(totalCount - 1, i + 1))
                 }
                 className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-lg bg-slate-900 text-white text-sm font-semibold hover:bg-slate-800 transition-colors whitespace-nowrap"
               >
@@ -366,9 +404,9 @@ export const ExamWorkspace: React.FC<ExamWorkspaceProps> = ({
           </div>
         </section>
 
-        {/* Side Session Deck & 100-Question Sectioned Navigator (~33% width) */}
+        {/* Side Session Deck & 60-Question Navigator (~33% width) */}
         <aside className="lg:col-span-4 bg-white border border-slate-200 rounded-xl p-6 space-y-5">
-          {/* Student Identity & Timer */}
+          {/* Student Identity & 40-Minute Countdown Timer */}
           <div className="flex items-start justify-between gap-4 pb-5 border-b border-slate-200">
             <div className="min-w-0">
               <p className="text-xs text-slate-500 mb-0.5">
@@ -385,11 +423,15 @@ export const ExamWorkspace: React.FC<ExamWorkspaceProps> = ({
             <div className="text-end shrink-0">
               <p className="text-xs text-slate-500 mb-0.5 flex items-center justify-end gap-1">
                 <Clock className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>{isAr ? 'الوقت المتبقي' : 'Remaining'}</span>
+                <span>{isAr ? 'الوقت المتبقي' : 'Time Left'}</span>
               </p>
               <p
-                className={`font-mono-tabular text-lg font-bold ${
-                  isLowTime ? 'text-amber-700' : 'text-slate-900'
+                className={`font-mono-tabular text-xl font-bold ${
+                  isCriticalTime
+                    ? 'text-red-700'
+                    : isLowTime
+                      ? 'text-amber-700'
+                      : 'text-slate-900'
                 }`}
               >
                 {formatDuration(remainingSeconds)}
@@ -402,7 +444,7 @@ export const ExamWorkspace: React.FC<ExamWorkspaceProps> = ({
             <div className="flex items-center justify-between text-xs text-slate-600 mb-2">
               <span>{isAr ? 'نسبة الإنجاز' : 'Completion Progress'}</span>
               <span className="font-mono-tabular font-semibold text-slate-900">
-                {answeredCount} / {EXAM_QUESTIONS.length} ({progressPct}%)
+                {answeredCount} / {totalCount} ({progressPct}%)
               </span>
             </div>
             <div className="h-2 w-full bg-slate-100 rounded-full overflow-hidden">
@@ -424,13 +466,13 @@ export const ExamWorkspace: React.FC<ExamWorkspaceProps> = ({
             )}
           </div>
 
-          {/* 100-Question Navigation Matrix Grouped by 10 Official Sections */}
+          {/* 60-Question Navigation Matrix */}
           <div>
             <div className="flex items-center justify-between mb-3">
               <h2 className="text-xs font-semibold text-slate-700">
                 {isAr
-                  ? 'خريطة الأسئلة (1 – 100)'
-                  : 'Question Navigator (1 – 100)'}
+                  ? `خريطة الأسئلة (1 – ${totalCount})`
+                  : `Question Navigator (1 – ${totalCount})`}
               </h2>
               {flaggedIds.size > 0 && (
                 <span className="text-xs text-amber-800 font-medium tabular-nums">
@@ -441,66 +483,41 @@ export const ExamWorkspace: React.FC<ExamWorkspaceProps> = ({
               )}
             </div>
 
-            <div className="max-h-[340px] overflow-y-auto pe-1 space-y-4">
-              {EXAM_SECTIONS.map((section) => {
-                const sectionQuestions = EXAM_QUESTIONS.slice(
-                  section.startQuestion - 1,
-                  section.endQuestion,
-                );
-                const sectionAnswered = sectionQuestions.filter((q) =>
-                  Boolean(answers[q.id]),
-                ).length;
+            <div className="grid grid-cols-6 gap-1.5 max-h-[340px] overflow-y-auto pe-1">
+              {questions.map((q, idx) => {
+                const isCurrent = idx === safeIndex;
+                const isAnswered = Boolean(answers[q.id]);
+                const isFlagged = flaggedIds.has(q.id);
+
+                let cellClass =
+                  'bg-white text-slate-700 border-slate-200 hover:border-slate-400';
+                if (isAnswered) {
+                  cellClass =
+                    'bg-[#047857] text-white border-[#047857] hover:bg-[#065F46]';
+                }
+                if (isFlagged && !isAnswered) {
+                  cellClass =
+                    'bg-amber-50 text-amber-900 border-amber-400 hover:border-amber-500';
+                }
 
                 return (
-                  <div key={section.id}>
-                    <div className="flex items-center justify-between gap-2 mb-2 text-[11px] text-slate-500">
-                      <span className="font-semibold text-slate-700 truncate">
-                        {isAr ? section.titleAr : section.titleEn}
-                      </span>
-                      <span className="font-mono-tabular shrink-0">
-                        {sectionAnswered}/10
-                      </span>
-                    </div>
-                    <div className="grid grid-cols-5 gap-1.5">
-                      {sectionQuestions.map((q) => {
-                        const idx = q.id - 1;
-                        const isCurrent = idx === currentIndex;
-                        const isAnswered = Boolean(answers[q.id]);
-                        const isFlagged = flaggedIds.has(q.id);
-
-                        let cellClass =
-                          'bg-white text-slate-700 border-slate-200 hover:border-slate-400';
-                        if (isAnswered) {
-                          cellClass =
-                            'bg-[#047857] text-white border-[#047857] hover:bg-[#065F46]';
-                        }
-                        if (isFlagged && !isAnswered) {
-                          cellClass =
-                            'bg-amber-50 text-amber-900 border-amber-400 hover:border-amber-500';
-                        }
-
-                        return (
-                          <button
-                            key={q.id}
-                            type="button"
-                            onClick={() => setCurrentIndex(idx)}
-                            aria-label={`Question ${q.id}${isAnswered ? ' answered' : ''}${isFlagged ? ' flagged' : ''}`}
-                            className={`relative h-9 rounded-md border font-mono-tabular text-xs font-semibold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#047857] ${cellClass} ${
-                              isCurrent ? 'ring-2 ring-slate-900 ring-offset-1' : ''
-                            }`}
-                          >
-                            {q.id}
-                            {isFlagged && (
-                              <span
-                                aria-hidden="true"
-                                className="absolute top-1 end-1 w-1.5 h-1.5 rounded-full bg-amber-400"
-                              />
-                            )}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
+                  <button
+                    key={q.id}
+                    type="button"
+                    onClick={() => setCurrentIndex(idx)}
+                    aria-label={`Question ${idx + 1}${isAnswered ? ' answered' : ''}${isFlagged ? ' flagged' : ''}`}
+                    className={`relative h-9 rounded-md border font-mono-tabular text-xs font-semibold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#047857] ${cellClass} ${
+                      isCurrent ? 'ring-2 ring-slate-900 ring-offset-1' : ''
+                    }`}
+                  >
+                    {idx + 1}
+                    {isFlagged && (
+                      <span
+                        aria-hidden="true"
+                        className="absolute top-1 end-1 w-1.5 h-1.5 rounded-full bg-amber-400"
+                      />
+                    )}
+                  </button>
                 );
               })}
             </div>
@@ -533,8 +550,31 @@ export const ExamWorkspace: React.FC<ExamWorkspaceProps> = ({
         </aside>
       </div>
 
-      {/* Confirmation Modal Before Final Submission */}
-      {submitModalOpen && (
+      {/* Auto-Submitting Overlay When Timer Expires */}
+      {isSubmitting && autoSubmitTriggeredRef.current && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-[2px] flex items-center justify-center p-4"
+        >
+          <div className="w-full max-w-sm bg-white border border-slate-200 rounded-xl p-6 text-center shadow-xl">
+            <Loader2 className="w-8 h-8 animate-spin text-[#047857] mx-auto mb-3" />
+            <h2 className="font-display text-lg font-bold text-slate-900 mb-1">
+              {isAr
+                ? 'انتهى الوقت — جاري التسليم التلقائي'
+                : 'Time Expired — Submitting Automatically'}
+            </h2>
+            <p className="text-sm text-slate-600">
+              {isAr
+                ? 'يتم الآن حفظ إجاباتك وإغلاق الجلسة...'
+                : 'Recording your answers and logging you out...'}
+            </p>
+          </div>
+        </div>
+      )}
+
+      {/* Confirmation Modal Before Manual Submission */}
+      {submitModalOpen && !autoSubmitTriggeredRef.current && (
         <div
           role="dialog"
           aria-modal="true"
@@ -550,8 +590,8 @@ export const ExamWorkspace: React.FC<ExamWorkspaceProps> = ({
             </h2>
             <p className="text-sm text-slate-600 leading-relaxed mb-5">
               {isAr
-                ? 'بعد التسليم سيتم إرسال إجاباتك مباشرة إلى سجل إدارة مؤسسة المعروف ولا يمكن تعديلها لاحقاً. تُراجع النتائج وتُعلن من قِبل الإدارة فقط.'
-                : 'Once submitted, your answers will be sent confidentially to the Almaruf Organization administration and cannot be modified. Results are accessible to administrators only.'}
+                ? 'بعد التسليم سيتم إرسال إجاباتك مباشرة إلى سجل إدارة مؤسسة المعروف وتسجيل خروجك من الاختبار. تُراجع النتائج وتُعلن من قِبل الإدارة فقط.'
+                : 'Once submitted, your answers will be sent confidentially to the Almaruf Organization administration and your session will end. Results are accessible to administrators only.'}
             </p>
 
             {/* Summary Stats Grid */}
@@ -588,7 +628,10 @@ export const ExamWorkspace: React.FC<ExamWorkspaceProps> = ({
 
             {unansweredCount > 0 && (
               <div className="flex items-start gap-2.5 text-xs text-amber-900 bg-amber-50 border border-amber-200 rounded-lg p-3 mb-5">
-                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-amber-700" aria-hidden="true" />
+                <AlertCircle
+                  className="w-4 h-4 shrink-0 mt-0.5 text-amber-700"
+                  aria-hidden="true"
+                />
                 <span>
                   {isAr
                     ? `لا يزال لديك ${unansweredCount} سؤالاً بدون إجابة. يمكنك الرجوع لإكمالها أو المتابعة بالتسليم الآن.`
@@ -602,7 +645,10 @@ export const ExamWorkspace: React.FC<ExamWorkspaceProps> = ({
                 role="alert"
                 className="flex items-start gap-2.5 text-xs text-red-800 bg-red-50 border border-red-200 rounded-lg p-3 mb-5"
               >
-                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-red-700" aria-hidden="true" />
+                <AlertCircle
+                  className="w-4 h-4 shrink-0 mt-0.5 text-red-700"
+                  aria-hidden="true"
+                />
                 <span>{submitError}</span>
               </div>
             )}
@@ -624,7 +670,10 @@ export const ExamWorkspace: React.FC<ExamWorkspaceProps> = ({
               >
                 {isSubmitting ? (
                   <>
-                    <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                    <Loader2
+                      className="w-4 h-4 animate-spin"
+                      aria-hidden="true"
+                    />
                     <span>{isAr ? 'جاري التسليم...' : 'Submitting...'}</span>
                   </>
                 ) : (

@@ -1,17 +1,37 @@
 import React, { useState } from 'react';
-import { ArrowLeft, ArrowRight, CheckCircle2, IdCard, User } from 'lucide-react';
+import {
+  ArrowLeft,
+  ArrowRight,
+  CheckCircle2,
+  Clock,
+  IdCard,
+  User,
+  X,
+} from 'lucide-react';
 import { EXAM_METADATA, VALIDATION_RULES } from '../data/examQuestions';
 import { validateStudentIdentity } from '../services/examService';
 import { UiLang } from './TopBar';
 
+export interface AutoLogoutNotice {
+  studentName: string;
+  studentId: string;
+  referenceId: string;
+  answeredCount: number;
+  totalQuestions: number;
+}
+
 interface StudentEntryViewProps {
   lang: UiLang;
   onStartExam: (studentName: string, studentId: string) => void;
+  autoLogoutNotice?: AutoLogoutNotice | null;
+  onDismissNotice?: () => void;
 }
 
 export const StudentEntryView: React.FC<StudentEntryViewProps> = ({
   lang,
   onStartExam,
+  autoLogoutNotice,
+  onDismissNotice,
 }) => {
   const isAr = lang === 'ar';
   const [studentName, setStudentName] = useState('');
@@ -57,45 +77,81 @@ export const StudentEntryView: React.FC<StudentEntryViewProps> = ({
         },
         {
           num: '02.',
-          title: '100 سؤال اختيار من متعدد (10 أقسام)',
-          body: 'يتكوّن الاختبار من مئة سؤال موضوعي فقط (A, B, C, D) بدرجة واحدة لكل إجابة صحيحة، دون أسئلة نظرية.',
+          title: '60 سؤالاً عشوائياً لكل متقدم',
+          body: 'يتم اختيار 60 سؤالاً موضوعياً بترتيب عشوائي مختلف لكل طالب من بنك الأسئلة (100 سؤال)، مع إمكانية ترجمة أي سؤال للإنجليزية.',
         },
         {
           num: '03.',
-          title: 'التنقل والمراجعة المرنة',
-          body: 'يمكنك التنقل بحرية بين الأقسام العشرة وجميع الأسئلة، وتمييز أي سؤال للمراجعة قبل تسليم الاختبار.',
+          title: 'المدة 40 دقيقة مع التسليم التلقائي',
+          body: 'الزمن المخصص للاختبار هو 40 دقيقة فقط؛ وعند انتهاء الوقت يتم تسليم إجاباتك تلقائياً وتسجيل خروجك فوراً.',
         },
         {
           num: '04.',
           title: 'إرسال الإجابات للإدارة بسرية تامة',
-          body: 'فور تسليم الاختبار تُحفظ إجاباتك وتُرسل مباشرة إلى سجل إدارة مؤسسة المعروف، وتُعلن النتائج عبر الإدارة فقط.',
+          body: 'تُرسل إجاباتك مباشرة إلى سجل إدارة مؤسسة المعروف، ولا تُعرض الدرجات أو نموذج الإجابة للطلاب.',
         },
       ]
     : [
         {
           num: '01.',
           title: 'Direct Access with Name & ID Card',
-          body: 'Enter your full name and student ID card number to start immediately—no password or prior verification required.',
+          body: 'Enter your full name and student ID card number to begin immediately—no password or prior verification required.',
         },
         {
           num: '02.',
-          title: '100 Objective Questions (10 Sections)',
-          body: 'The exam consists strictly of 100 multiple-choice questions (A, B, C, D), worth 1 mark per correct answer.',
+          title: '60 Shuffled Questions per Participant',
+          body: 'Each participant receives a unique randomized set of 60 multiple-choice questions drawn from the 100-question bank, with instant English translation available.',
         },
         {
           num: '03.',
-          title: 'Flexible Navigation & Review',
-          body: 'Move freely across all 10 sections and 100 questions, and flag items for review before final submission.',
+          title: '40-Minute Limit with Auto-Submit & Logout',
+          body: 'You have strictly 40 minutes to complete the exam. When time expires, your answers are submitted automatically and your session is logged out.',
         },
         {
           num: '04.',
           title: 'Confidential Submission to Administration',
-          body: 'Upon submission, your answers are sent directly to the Almaruf Organization administration. Results are visible to administrators only.',
+          body: 'Your responses are sent directly to the Almaruf Organization administration. Results are visible to administrators only.',
         },
       ];
 
   return (
     <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 lg:py-16">
+      {autoLogoutNotice && (
+        <div
+          role="status"
+          className="mb-8 bg-amber-50 border border-amber-200 rounded-xl p-5 flex items-start justify-between gap-4"
+        >
+          <div className="flex items-start gap-3">
+            <Clock
+              className="w-5 h-5 text-amber-800 shrink-0 mt-0.5"
+              aria-hidden="true"
+            />
+            <div className="text-sm text-amber-950 leading-relaxed">
+              <p className="font-bold mb-1">
+                {isAr
+                  ? 'انتهى وقت الاختبار — تم تسليم إجاباتك تلقائياً وتسجيل خروجك'
+                  : 'Time Elapsed — Your Exam Was Auto-Submitted and Logged Out'}
+              </p>
+              <p className="text-amber-900">
+                {isAr
+                  ? `الطالب: ${autoLogoutNotice.studentName} (${autoLogoutNotice.studentId}) · الأسئلة المُجاب عنها: ${autoLogoutNotice.answeredCount}/${autoLogoutNotice.totalQuestions} · رقم الإيصال: ${autoLogoutNotice.referenceId}. النتائج محفوظة لدى إدارة مؤسسة المعروف فقط.`
+                  : `Examinee: ${autoLogoutNotice.studentName} (${autoLogoutNotice.studentId}) · Answered: ${autoLogoutNotice.answeredCount}/${autoLogoutNotice.totalQuestions} · Ref: ${autoLogoutNotice.referenceId}. Results are held confidentially by administration.`}
+              </p>
+            </div>
+          </div>
+          {onDismissNotice && (
+            <button
+              type="button"
+              onClick={onDismissNotice}
+              aria-label={isAr ? 'إغلاق الإشعار' : 'Dismiss notice'}
+              className="p-1.5 rounded-lg text-amber-800 hover:bg-amber-100 shrink-0"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          )}
+        </div>
+      )}
+
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-stretch">
         {/* Editorial Exam Brief Column */}
         <section className="lg:col-span-7 flex flex-col justify-between">
@@ -120,27 +176,27 @@ export const StudentEntryView: React.FC<StudentEntryViewProps> = ({
             {/* Unboxed Clean Metadata Strip — Zero Pills */}
             <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-sm text-slate-600 pb-8 mb-8 border-b border-slate-200">
               <span className="font-semibold text-slate-900 tabular-nums">
-                {isAr ? '100 سؤال موضوعي' : '100 Objective Questions'}
+                {isAr ? '60 سؤالاً عشوائياً' : '60 Shuffled Questions'}
               </span>
               <span aria-hidden="true" className="text-slate-300">
                 ·
               </span>
               <span className="tabular-nums">
-                {isAr ? 'الدرجة الكلية: 100 درجة' : 'Total Marks: 100'}
+                {isAr ? 'الدرجة الكلية: 60 درجة' : 'Total Marks: 60'}
               </span>
               <span aria-hidden="true" className="text-slate-300">
                 ·
               </span>
-              <span className="tabular-nums">
-                {isAr ? 'المدة: ساعتان (120 دقيقة)' : 'Duration: 2 Hours (120 min)'}
+              <span className="tabular-nums font-semibold text-slate-900">
+                {isAr ? 'المدة: 40 دقيقة' : 'Time Limit: 40 Minutes'}
               </span>
               <span aria-hidden="true" className="text-slate-300">
                 ·
               </span>
               <span>
                 {isAr
-                  ? '10 أقسام · اختيار من متعدد'
-                  : '10 Sections · Multiple Choice'}
+                  ? 'تسليم وخروج تلقائي عند انتهاء الوقت'
+                  : 'Auto-Submit & Logout on Timeout'}
               </span>
             </div>
 
@@ -171,8 +227,8 @@ export const StudentEntryView: React.FC<StudentEntryViewProps> = ({
             </span>
             <span>
               {isAr
-                ? 'اللغة المعتمدة للأسئلة: العربية'
-                : 'Examination Questions Language: Arabic'}
+                ? 'اللغة: العربية مع زر ترجمة فورية للإنجليزية'
+                : 'Arabic with Instant English Translation'}
             </span>
           </div>
         </section>
@@ -186,8 +242,8 @@ export const StudentEntryView: React.FC<StudentEntryViewProps> = ({
               </h2>
               <p className="text-sm text-slate-600 mb-7 leading-relaxed">
                 {isAr
-                  ? 'أدخل اسمك الكامل ورقم الطالب للوصول الفوري إلى ورقة الاختبار.'
-                  : 'Provide your full name and student ID card number to unlock the examination.'}
+                  ? 'أدخل اسمك الكامل ورقم الطالب للوصول الفوري إلى ورقة الاختبار المخصصة لك (60 سؤالاً — 40 دقيقة).'
+                  : 'Provide your full name and student ID card number to start your unique 60-question, 40-minute examination.'}
               </p>
 
               <form onSubmit={handleSubmit} noValidate className="space-y-5">
@@ -227,7 +283,10 @@ export const StudentEntryView: React.FC<StudentEntryViewProps> = ({
                     />
                   </div>
                   {nameError && (
-                    <p role="alert" className="mt-1.5 text-xs text-red-700 font-medium">
+                    <p
+                      role="alert"
+                      className="mt-1.5 text-xs text-red-700 font-medium"
+                    >
                       {nameError}
                     </p>
                   )}
@@ -268,7 +327,10 @@ export const StudentEntryView: React.FC<StudentEntryViewProps> = ({
                     />
                   </div>
                   {idError && (
-                    <p role="alert" className="mt-1.5 text-xs text-red-700 font-medium">
+                    <p
+                      role="alert"
+                      className="mt-1.5 text-xs text-red-700 font-medium"
+                    >
                       {idError}
                     </p>
                   )}
@@ -299,8 +361,8 @@ export const StudentEntryView: React.FC<StudentEntryViewProps> = ({
               />
               <span>
                 {isAr
-                  ? 'يتم حفظ إجاباتك مؤقتاً أثناء الحل لضمان عدم ضياعها، وتُسجّل النتيجة النهائية رسمياً فور الضغط على زر تسليم الاختبار.'
-                  : 'Your selected answers are preserved during the session and officially submitted to the organization record once you finish.'}
+                  ? 'يبدأ العداد التنازلي (40 دقيقة) فور بدء الاختبار، ويتم تسليم إجاباتك وتسجيل خروجك تلقائياً عند انتهاء الوقت.'
+                  : 'The 40-minute countdown starts immediately and automatically submits your exam and logs you out when time runs out.'}
               </span>
             </div>
           </div>

@@ -28,10 +28,11 @@ export const EXAM_METADATA = {
   organizationEn: 'Almaruf Organization for Islamic and Human Development',
   examTitleAr: 'اختبار تصميم المواقع الإلكترونية',
   examTitleEn: 'Website Design Examination',
-  sectionLabelAr: '100 سؤال اختيار من متعدد',
-  totalQuestions: 100,
-  totalMarks: 100,
-  durationMinutes: 120,
+  sectionLabelAr: '60 سؤالاً عشوائياً من أصل 100 سؤال اختيار من متعدد',
+  questionPoolSize: 100,
+  totalQuestions: 60,
+  totalMarks: 60,
+  durationMinutes: 40,
   passPercentage: 50,
 } as const;
 
@@ -116,7 +117,7 @@ export const VALIDATION_RULES = {
   studentIdMaxLength: 60,
   studentIdPattern: /^[a-zA-Z0-9ء-ي٠-٩ _\-./]+$/,
   examTitleMaxLength: 120,
-  maxDurationSeconds: 14400,
+  maxDurationSeconds: 3600,
 } as const;
 
 export const EXAM_QUESTIONS: ExamQuestion[] = [
@@ -1451,18 +1452,78 @@ export interface GradingSummary {
   answeredCount: number;
   unansweredCount: number;
   passed: boolean;
+  assignedQuestionIds: number[];
   sanitizedAnswers: Record<string, OptionLetter>;
 }
 
-export function gradeExam(answers: Record<number, OptionLetter>): GradingSummary {
+const QUESTIONS_BY_ID = new Map<number, ExamQuestion>(
+  EXAM_QUESTIONS.map((q) => [q.id, q]),
+);
+
+function cryptoRandomInt(maxExclusive: number): number {
+  const buf = new Uint32Array(1);
+  crypto.getRandomValues(buf);
+  return buf[0] % maxExclusive;
+}
+
+function shuffleArray<T>(items: T[]): T[] {
+  const arr = [...items];
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = cryptoRandomInt(i + 1);
+    const tmp = arr[i];
+    arr[i] = arr[j];
+    arr[j] = tmp;
+  }
+  return arr;
+}
+
+/**
+ * Generates a unique, balanced, shuffled set of 60 question IDs per participant:
+ * selects 6 random questions from each of the 10 sections (6 × 10 = 60),
+ * then shuffles the full 60-question sequence so no two participants share the same paper.
+ */
+export function selectShuffledQuestionIds(): number[] {
+  const picked: number[] = [];
+  for (const section of EXAM_SECTIONS) {
+    const sectionIds: number[] = [];
+    for (let id = section.startQuestion; id <= section.endQuestion; id++) {
+      sectionIds.push(id);
+    }
+    const shuffledSection = shuffleArray(sectionIds);
+    picked.push(...shuffledSection.slice(0, 6));
+  }
+  return shuffleArray(picked);
+}
+
+export function getQuestionsByIds(questionIds: number[]): ExamQuestion[] {
+  const resolved: ExamQuestion[] = [];
+  for (const id of questionIds) {
+    const q = QUESTIONS_BY_ID.get(id);
+    if (q) resolved.push(q);
+  }
+  return resolved;
+}
+
+export function gradeExam(
+  answers: Record<number, OptionLetter>,
+  assignedQuestionIds: number[],
+): GradingSummary {
+  const validIds = assignedQuestionIds.filter((id) => QUESTIONS_BY_ID.has(id));
+  const idsToGrade =
+    validIds.length === EXAM_METADATA.totalQuestions
+      ? validIds
+      : selectShuffledQuestionIds();
+
   let score = 0;
   let answeredCount = 0;
   const sanitizedAnswers: Record<string, OptionLetter> = {};
 
-  for (const q of EXAM_QUESTIONS) {
-    const selected = answers[q.id];
+  for (const id of idsToGrade) {
+    const q = QUESTIONS_BY_ID.get(id);
+    if (!q) continue;
+    const selected = answers[id];
     if (selected === 'A' || selected === 'B' || selected === 'C' || selected === 'D') {
-      sanitizedAnswers[String(q.id)] = selected;
+      sanitizedAnswers[String(id)] = selected;
       answeredCount += 1;
       if (selected === q.correctAnswer) {
         score += 1;
@@ -1470,7 +1531,7 @@ export function gradeExam(answers: Record<number, OptionLetter>): GradingSummary
     }
   }
 
-  const totalQuestions = EXAM_QUESTIONS.length;
+  const totalQuestions = idsToGrade.length;
   const percentage = Math.round((score / totalQuestions) * 100);
 
   return {
@@ -1480,6 +1541,7 @@ export function gradeExam(answers: Record<number, OptionLetter>): GradingSummary
     answeredCount,
     unansweredCount: totalQuestions - answeredCount,
     passed: percentage >= EXAM_METADATA.passPercentage,
+    assignedQuestionIds: idsToGrade,
     sanitizedAnswers,
   };
 }

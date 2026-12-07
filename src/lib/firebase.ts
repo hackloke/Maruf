@@ -2,8 +2,10 @@ import { initializeApp } from 'firebase/app';
 import {
   getAuth,
   GoogleAuthProvider,
+  onAuthStateChanged,
   signInWithPopup,
   signOut,
+  User,
 } from 'firebase/auth';
 import {
   getFirestore,
@@ -18,8 +20,24 @@ const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
 
+// Minimal Google Workspace scope strictly for creating/updating the exam results Google Sheet
+export const SCOPES = ['https://www.googleapis.com/auth/spreadsheets'] as const;
+
 export const googleProvider = new GoogleAuthProvider();
+for (const scope of SCOPES) {
+  googleProvider.addScope(scope);
+}
 googleProvider.setCustomParameters({ prompt: 'select_account' });
+
+// In-memory OAuth access token cache ONLY (never stored in localStorage or sessionStorage)
+let cachedAccessToken: string | null = null;
+
+// Automatically clear in-memory access token when user signs out
+onAuthStateChanged(auth, (user) => {
+  if (!user) {
+    cachedAccessToken = null;
+  }
+});
 
 export enum OperationType {
   CREATE = 'create',
@@ -83,12 +101,30 @@ export async function testConnection(): Promise<void> {
   }
 }
 
-export async function signInAdminWithGoogle() {
-  return signInWithPopup(auth, googleProvider);
+export async function signInAdminWithGoogle(): Promise<{
+  user: User;
+  accessToken: string | null;
+}> {
+  const result = await signInWithPopup(auth, googleProvider);
+  const credential = GoogleAuthProvider.credentialFromResult(result);
+  cachedAccessToken = credential?.accessToken ?? null;
+  return {
+    user: result.user,
+    accessToken: cachedAccessToken,
+  };
 }
 
-export async function signOutAdmin() {
-  return signOut(auth);
+export function getSheetsAccessToken(): string | null {
+  return cachedAccessToken;
+}
+
+export function clearSheetsAccessToken(): void {
+  cachedAccessToken = null;
+}
+
+export async function signOutAdmin(): Promise<void> {
+  cachedAccessToken = null;
+  await signOut(auth);
 }
 
 // Run startup connectivity validation

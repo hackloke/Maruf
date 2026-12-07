@@ -44,7 +44,7 @@ service cloud.firestore {
     // --- Validation Blueprints ---
     function isValidAnswersMap(answers) {
       return answers is map &&
-        answers.size() <= 100 &&
+        answers.size() <= 60 &&
         answers.keys().hasOnly([
           '1', '2', '3', '4', '5', '6', '7', '8', '9', '10',
           '11', '12', '13', '14', '15', '16', '17', '18', '19', '20',
@@ -60,6 +60,17 @@ service cloud.firestore {
         answers.values().hasOnly(['A', 'B', 'C', 'D']);
     }
 
+    function isValidQuestionIdsList(ids) {
+      return ids is list &&
+        ids.size() == 60 &&
+        ids[0] is int &&
+        ids[0] >= 1 &&
+        ids[0] <= 100 &&
+        ids[59] is int &&
+        ids[59] >= 1 &&
+        ids[59] <= 100;
+    }
+
     function isValidExamSubmission(data) {
       return data.keys().hasAll([
           'studentName',
@@ -70,7 +81,9 @@ service cloud.firestore {
           'percentage',
           'answeredCount',
           'durationSeconds',
+          'questionIds',
           'answers',
+          'autoSubmitted',
           'status',
           'submittedAt'
         ]) &&
@@ -83,7 +96,9 @@ service cloud.firestore {
           'percentage',
           'answeredCount',
           'durationSeconds',
+          'questionIds',
           'answers',
+          'autoSubmitted',
           'status',
           'submittedAt'
         ]) &&
@@ -99,23 +114,61 @@ service cloud.firestore {
         data.examTitle.size() <= 120 &&
         data.score is int &&
         data.score >= 0 &&
-        data.score <= 100 &&
+        data.score <= 60 &&
         data.totalQuestions is int &&
-        data.totalQuestions == 100 &&
+        data.totalQuestions == 60 &&
         data.percentage is int &&
         data.percentage >= 0 &&
         data.percentage <= 100 &&
         data.answeredCount is int &&
         data.answeredCount >= 0 &&
-        data.answeredCount <= 100 &&
+        data.answeredCount <= 60 &&
         data.score <= data.answeredCount &&
         data.durationSeconds is int &&
         data.durationSeconds >= 0 &&
-        data.durationSeconds <= 14400 &&
+        data.durationSeconds <= 3600 &&
+        isValidQuestionIdsList(data.questionIds) &&
         isValidAnswersMap(data.answers) &&
+        data.autoSubmitted is bool &&
         data.status is string &&
         data.status == 'completed' &&
         data.submittedAt == request.time;
+    }
+
+    function isValidSheetConfig(data) {
+      return data.keys().hasAll([
+          'spreadsheetId',
+          'spreadsheetTitle',
+          'spreadsheetUrl',
+          'sheetTitle',
+          'updatedBy',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'spreadsheetId',
+          'spreadsheetTitle',
+          'spreadsheetUrl',
+          'sheetTitle',
+          'updatedBy',
+          'updatedAt'
+        ]) &&
+        data.spreadsheetId is string &&
+        data.spreadsheetId.size() >= 10 &&
+        data.spreadsheetId.size() <= 120 &&
+        data.spreadsheetId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.spreadsheetTitle is string &&
+        data.spreadsheetTitle.size() >= 1 &&
+        data.spreadsheetTitle.size() <= 160 &&
+        data.spreadsheetUrl is string &&
+        data.spreadsheetUrl.size() >= 10 &&
+        data.spreadsheetUrl.size() <= 300 &&
+        data.spreadsheetUrl.matches('^https://docs\\.google\\.com/spreadsheets/.*$') &&
+        data.sheetTitle is string &&
+        data.sheetTitle.size() >= 1 &&
+        data.sheetTitle.size() <= 100 &&
+        data.updatedBy is string &&
+        data.updatedBy == request.auth.uid &&
+        data.updatedAt == request.time;
     }
 
     function isValidAdminUser(data) {
@@ -144,6 +197,27 @@ service cloud.firestore {
       allow list: if isAdmin();
       allow update: if false;
       allow delete: if isValidId(submissionId) && isAdmin();
+    }
+
+    // Admin Settings (Google Sheet Link Configuration)
+    match /settings/{settingId} {
+      allow get: if isValidId(settingId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(settingId) &&
+        isAdmin() &&
+        isValidSheetConfig(incoming());
+      allow update: if isValidId(settingId) &&
+        isAdmin() &&
+        isValidSheetConfig(incoming()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'spreadsheetId',
+          'spreadsheetTitle',
+          'spreadsheetUrl',
+          'sheetTitle',
+          'updatedBy',
+          'updatedAt'
+        ]);
+      allow delete: if isValidId(settingId) && isAdmin();
     }
 
     // Authorized Administrators Registry

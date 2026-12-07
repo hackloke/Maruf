@@ -2,7 +2,7 @@
   "entities": {
     "ExamSubmission": {
       "title": "ExamSubmission",
-      "description": "A completed 100-question objective multiple-choice examination submission for a student at Almaruf Organization for Islamic and Human Development.",
+      "description": "A completed 60-question randomized objective examination submission drawn from the 100-question pool for Almaruf Organization for Islamic and Human Development.",
       "type": "object",
       "properties": {
         "studentName": {
@@ -26,11 +26,11 @@
         },
         "score": {
           "type": "number",
-          "description": "Total number of correct objective answers (0 to 100)."
+          "description": "Total number of correct objective answers (0 to 60)."
         },
         "totalQuestions": {
           "type": "number",
-          "description": "Total number of objective questions in the examination (100)."
+          "description": "Total number of shuffled objective questions assigned to the participant (60)."
         },
         "percentage": {
           "type": "number",
@@ -38,15 +38,23 @@
         },
         "answeredCount": {
           "type": "number",
-          "description": "Number of questions answered by the student (0 to 100)."
+          "description": "Number of questions answered by the student (0 to 60)."
         },
         "durationSeconds": {
           "type": "number",
-          "description": "Elapsed time in seconds taken by the student to complete the exam (0 to 14400)."
+          "description": "Elapsed time in seconds taken by the student (0 to 3600; 40 min assigned = 2400s)."
+        },
+        "questionIds": {
+          "type": "array",
+          "description": "Ordered list of the 60 randomized question IDs (1..100) assigned to this participant."
         },
         "answers": {
           "type": "object",
-          "description": "Map of question numbers ('1' through '100') to selected option letters ('A', 'B', 'C', or 'D')."
+          "description": "Map of question numbers ('1' through '100', up to 60 entries) to selected option letters ('A', 'B', 'C', or 'D')."
+        },
+        "autoSubmitted": {
+          "type": "boolean",
+          "description": "True when the 40-minute timer elapsed and automatically submitted and logged out the participant."
         },
         "status": {
           "type": "string",
@@ -68,9 +76,62 @@
         "percentage",
         "answeredCount",
         "durationSeconds",
+        "questionIds",
         "answers",
+        "autoSubmitted",
         "status",
         "submittedAt"
+      ]
+    },
+    "GoogleSheetConfig": {
+      "title": "GoogleSheetConfig",
+      "description": "Administrator configuration linking a single Google Sheet for collating student exam results.",
+      "type": "object",
+      "properties": {
+        "spreadsheetId": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 120,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Target Google Spreadsheet ID."
+        },
+        "spreadsheetTitle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160,
+          "description": "Title of the linked Google Spreadsheet."
+        },
+        "spreadsheetUrl": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 300,
+          "description": "Direct URL to open the linked Google Spreadsheet."
+        },
+        "sheetTitle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "Name of the target tab inside the spreadsheet."
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "UID of the administrator who linked or updated the spreadsheet."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last update."
+        }
+      },
+      "required": [
+        "spreadsheetId",
+        "spreadsheetTitle",
+        "spreadsheetUrl",
+        "sheetTitle",
+        "updatedBy",
+        "updatedAt"
       ]
     },
     "AdminUser": {
@@ -107,7 +168,11 @@
   "firestore": {
     "/examSubmissions/{submissionId}": {
       "schema": { "$ref": "#/entities/ExamSubmission" },
-      "description": "Stores every student's completed 100-question objective exam result. Students may create submissions with strict schema validation; only verified organization admins may read, list, or delete submissions."
+      "description": "Stores every student's completed 60-question randomized objective exam result. Students may create submissions with strict schema validation; only verified organization admins may read, list, or delete submissions."
+    },
+    "/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/GoogleSheetConfig" },
+      "description": "Admin-only configuration storing the linked Google Sheet used to collate incoming exam results."
     },
     "/admins/{adminId}": {
       "schema": { "$ref": "#/entities/AdminUser" },
